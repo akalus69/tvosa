@@ -18,6 +18,7 @@ Uso:
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -239,17 +240,29 @@ def blend(wells, pool_size, offset, seed, seen=None):
     return cand[offset:offset + pool_size], len(cand)
 
 
+_STOP = {"trailer", "ufficiale", "ufficiale", "italiano", "italiana", "official", "teaser",
+         "final", "film", "movie", "cinema", "clips", "clip", "scene", "dalla", "parte"}
+
+
+def _words(s):
+    s = (s or "").lower()
+    return set(w for w in re.split(r"[^a-z0-9]+", s) if len(w) > 4 and w not in _STOP and not w.isdigit())
+
+
 def find_trailer(title, year):
+    """Il primo risultato che (a) dura <= 5 minuti e (b) condivide almeno una
+    parola distintiva col titolo cercato. Niente 'titoli' generici a caso:
+    meglio None (il nastro salta da solo al candidato successivo)."""
     py = sys.executable
+    want = _words(title)
     queries = ["%s %s trailer italiano ufficiale" % (title, year or ""),
                "%s %s trailer italiano" % (title, year or ""),
                "%s %s official trailer" % (title, year or "")]
-    fallback = None
     for q in queries:
         q = q.strip()
         try:
             r = subprocess.run([py, "-m", "yt_dlp", "--flat-playlist", "--print",
-                                "%(id)s\t%(duration)s", "ytsearch5:" + q, "--no-warnings"],
+                                "%(id)s\t%(duration)s\t%(title)s", "ytsearch5:" + q, "--no-warnings"],
                                capture_output=True, text=True, timeout=25)
             for line in (r.stdout or "").strip().splitlines():
                 parts = line.split("\t")
@@ -262,15 +275,15 @@ def find_trailer(title, year):
                         dur = float(parts[1])
                     except ValueError:
                         dur = None
-                if dur is None:
-                    fallback = fallback or vid
-                    continue
-                if dur <= 300:  # trailer vero: <= 5 minuti, non film interi/clip stray
+                vtitle = parts[2] if len(parts) > 2 else ""
+                if dur is not None and dur > 300:
+                    continue  # non e' un trailer: film interi/featurette
+                score = len(want & _words(vtitle))
+                if score >= 1:
                     return vid
-                fallback = fallback or vid
         except Exception:
             pass
-    return fallback
+    return None
 
 
 def main():
